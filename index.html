@@ -17,28 +17,51 @@
             pointer-events: none; z-index: 10;
         }
         #overlay h1 {
-            color: #fff;
-            font-family: system-ui, -apple-system, sans-serif;
-            font-size: clamp(36px, 8vw, 72px);
-            font-weight: 200; letter-spacing: 16px;
-            opacity: 0; animation: fadeIn 2s ease forwards;
+            color: #fff; font-family: system-ui, -apple-system, sans-serif;
+            font-size: clamp(36px, 8vw, 72px); font-weight: 200;
+            letter-spacing: 16px; opacity: 0; animation: fi 2s ease forwards;
         }
         #overlay p {
-            color: rgba(255,255,255,0.35);
-            font-family: system-ui, sans-serif;
-            font-size: 13px; letter-spacing: 3px;
-            margin-top: 12px; opacity: 0;
-            animation: fadeIn 2s ease 1.5s forwards;
+            color: rgba(255,255,255,0.3); font-family: system-ui, sans-serif;
+            font-size: 13px; letter-spacing: 3px; margin-top: 12px;
+            opacity: 0; animation: fi 2s ease 1.5s forwards;
         }
-        @keyframes fadeIn { to { opacity: 1; } }
-        .fade-out { animation: fadeOut 3s ease forwards !important; }
-        @keyframes fadeOut { to { opacity: 0; } }
+        @keyframes fi { to { opacity: 1; } }
+        .fade-out { animation: fo 3s ease forwards !important; }
+        @keyframes fo { to { opacity: 0; } }
+        #hud {
+            position: fixed; bottom: 24px; left: 0; right: 0;
+            display: flex; flex-direction: column; align-items: center;
+            gap: 10px; z-index: 10; pointer-events: none;
+            opacity: 0; animation: fi 1.5s ease 5.5s forwards;
+        }
+        #name {
+            color: rgba(255,255,255,0.35); font-family: system-ui, sans-serif;
+            font-size: 15px; letter-spacing: 8px; text-transform: uppercase;
+        }
+        #btn-new {
+            pointer-events: auto;
+            background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
+            color: rgba(255,255,255,0.4); padding: 8px 20px; border-radius: 20px;
+            cursor: pointer; font-family: system-ui, sans-serif; font-size: 11px;
+            letter-spacing: 3px; text-transform: uppercase;
+            backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+            transition: all 0.3s;
+        }
+        #btn-new:hover { background: rgba(255,255,255,0.12); color: rgba(255,255,255,0.7); border-color: rgba(255,255,255,0.2); }
+        #btn-new:active { transform: scale(0.95); }
+        #hint {
+            color: rgba(255,255,255,0.18); font-family: system-ui, sans-serif;
+            font-size: 11px; letter-spacing: 2px;
+        }
     </style>
 </head>
 <body>
-<div id="overlay">
-    <h1>DRIFT</h1>
-    <p>drag to orbit &middot; scroll to zoom</p>
+<div id="overlay"><h1>DRIFT</h1><p>a world of its own</p></div>
+<div id="hud">
+    <div id="name"></div>
+    <button id="btn-new">new world</button>
+    <div id="hint">click to shoot &middot; drag to orbit &middot; scroll to zoom &middot; N for new</div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 <script>
@@ -58,16 +81,13 @@ class Noise {
         this.p = new Array(512);
         for (let i = 0; i < 512; i++) this.p[i] = p[i & 255];
     }
-
     fade(t) { return t * t * t * (t * (t * 6 - 15) + 10); }
     lerp(a, b, t) { return a + t * (b - a); }
     grad(hash, x, y, z) {
-        const h = hash & 15;
-        const u = h < 8 ? x : y;
+        const h = hash & 15, u = h < 8 ? x : y;
         const v = h < 4 ? y : (h === 12 || h === 14) ? x : z;
         return ((h & 1) ? -u : u) + ((h & 2) ? -v : v);
     }
-
     noise(x, y, z) {
         const p = this.p;
         const X = Math.floor(x) & 255, Y = Math.floor(y) & 255, Z = Math.floor(z) & 255;
@@ -84,25 +104,29 @@ class Noise {
                 this.lerp(this.grad(p[AB + 1], x, y - 1, z - 1), this.grad(p[BB + 1], x - 1, y - 1, z - 1), u), v),
             w);
     }
-
-    fbm(x, y, z, octaves) {
-        let val = 0, amp = 1, freq = 1, max = 0;
-        for (let i = 0; i < octaves; i++) {
-            val += this.noise(x * freq, y * freq, z * freq) * amp;
-            max += amp; amp *= 0.5; freq *= 2;
-        }
-        return val / max;
+    fbm(x, y, z, oct) {
+        let v = 0, a = 1, f = 1, m = 0;
+        for (let i = 0; i < oct; i++) { v += this.noise(x * f, y * f, z * f) * a; m += a; a *= .5; f *= 2; }
+        return v / m;
     }
 }
 
-const noise = new Noise(42);
+/* ── Constants & Helpers ──────────────────────────────── */
+
 const PLANET_R = 10, OCEAN_R = 10.3, TERRAIN = 2.5;
+const BASE_SPEED = 0.08;
+
+function randomName() {
+    const pre = ['Aer','Ald','Bel','Cor','Dra','Eld','Fen','Gal','Hel','Ion','Kep','Lyr','Mar','Neb','Ori','Pho','Rae','Sol','Tyr','Vel','Xan','Zar'];
+    const mid = ['a','e','i','o','u','ae','ei','ia'];
+    const suf = ['nis','ria','don','tis','lex','pha','gon','ros','nar','kis','lon','dex'];
+    return pre[Math.random() * pre.length | 0] + mid[Math.random() * mid.length | 0] + suf[Math.random() * suf.length | 0];
+}
 
 /* ── Scene ────────────────────────────────────────────── */
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x020208);
-
 const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 500);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
@@ -119,38 +143,39 @@ scene.add(new THREE.HemisphereLight(0x4488cc, 0x002244, 0.3));
 /* ── Planet ───────────────────────────────────────────── */
 
 const planetGeo = new THREE.IcosahedronGeometry(PLANET_R, 6);
-const pos = planetGeo.attributes.position;
-const col = new Float32Array(pos.count * 3);
+const planetPos = planetGeo.attributes.position;
+const planetCol = new Float32Array(planetPos.count * 3);
+planetGeo.setAttribute('color', new THREE.BufferAttribute(planetCol, 3));
 
-for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const len = Math.sqrt(x * x + y * y + z * z);
-    const nx = x / len, ny = y / len, nz = z / len;
-
-    const h = noise.fbm(nx * 2, ny * 2, nz * 2, 6)
-            + noise.noise(nx * 5, ny * 5, nz * 5) * 0.12;
-    const r = PLANET_R + h * TERRAIN;
-    pos.setXYZ(i, nx * r, ny * r, nz * r);
-
-    const above = r - OCEAN_R;
-    let cr, cg, cb;
-    if      (above < -0.8) { cr = 0.06; cg = 0.14; cb = 0.35; }
-    else if (above < -0.2) { cr = 0.12; cg = 0.30; cb = 0.55; }
-    else if (above <  0.15){ cr = 0.82; cg = 0.72; cb = 0.50; }
-    else if (above <  1.0) { cr = 0.25; cg = 0.58; cb = 0.28; }
-    else if (above <  1.8) { cr = 0.13; cg = 0.36; cb = 0.16; }
-    else if (above <  2.8) { cr = 0.45; cg = 0.40; cb = 0.36; }
-    else                   { cr = 0.88; cg = 0.87; cb = 0.85; }
-
-    const rnd = (Math.random() - 0.5) * 0.04;
-    col[i * 3] = cr + rnd;
-    col[i * 3 + 1] = cg + rnd;
-    col[i * 3 + 2] = cb + rnd;
+function regeneratePlanet(seed) {
+    const n = new Noise(seed);
+    for (let i = 0; i < planetPos.count; i++) {
+        const x = planetPos.getX(i), y = planetPos.getY(i), z = planetPos.getZ(i);
+        const len = Math.sqrt(x * x + y * y + z * z);
+        const nx = x / len, ny = y / len, nz = z / len;
+        const h = n.fbm(nx * 2, ny * 2, nz * 2, 6) + n.noise(nx * 5, ny * 5, nz * 5) * 0.12;
+        const r = PLANET_R + h * TERRAIN;
+        planetPos.setXYZ(i, nx * r, ny * r, nz * r);
+        const a = r - OCEAN_R;
+        let cr, cg, cb;
+        if      (a < -0.8) { cr = .06; cg = .14; cb = .35; }
+        else if (a < -0.2) { cr = .12; cg = .30; cb = .55; }
+        else if (a <  .15) { cr = .82; cg = .72; cb = .50; }
+        else if (a < 1.0)  { cr = .25; cg = .58; cb = .28; }
+        else if (a < 1.8)  { cr = .13; cg = .36; cb = .16; }
+        else if (a < 2.8)  { cr = .45; cg = .40; cb = .36; }
+        else               { cr = .88; cg = .87; cb = .85; }
+        const rnd = (Math.random() - .5) * .04;
+        planetCol[i * 3] = cr + rnd;
+        planetCol[i * 3 + 1] = cg + rnd;
+        planetCol[i * 3 + 2] = cb + rnd;
+    }
+    planetGeo.attributes.position.needsUpdate = true;
+    planetGeo.attributes.color.needsUpdate = true;
+    planetGeo.computeVertexNormals();
 }
 
-planetGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-planetGeo.computeVertexNormals();
-
+regeneratePlanet(42);
 const planet = new THREE.Mesh(planetGeo,
     new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
 scene.add(planet);
@@ -161,12 +186,60 @@ const ocean = new THREE.Mesh(
     new THREE.IcosahedronGeometry(OCEAN_R, 5),
     new THREE.MeshPhongMaterial({
         color: 0x1565c0, transparent: true, opacity: 0.85,
-        shininess: 80, flatShading: true,
-        specular: 0x4488ff, depthWrite: false
+        shininess: 80, flatShading: true, specular: 0x4488ff, depthWrite: false
     })
 );
 ocean.renderOrder = 1;
 scene.add(ocean);
+
+/* ── Clouds ───────────────────────────────────────────── */
+
+const CLOUD_R = PLANET_R + TERRAIN * 0.4 + 0.8;
+const cloudGeo = new THREE.IcosahedronGeometry(CLOUD_R, 5);
+const cloudPos = cloudGeo.attributes.position;
+const cloudAlpha = new Float32Array(cloudPos.count);
+const cloudAlphaAttr = new THREE.BufferAttribute(cloudAlpha, 1);
+cloudGeo.setAttribute('cloudAlpha', cloudAlphaAttr);
+
+function regenerateClouds(seed) {
+    const n = new Noise(seed + 500);
+    for (let i = 0; i < cloudPos.count; i++) {
+        const x = cloudPos.getX(i), y = cloudPos.getY(i), z = cloudPos.getZ(i);
+        const len = Math.sqrt(x * x + y * y + z * z);
+        const nx = x / len, ny = y / len, nz = z / len;
+        cloudPos.setXYZ(i, nx * CLOUD_R, ny * CLOUD_R, nz * CLOUD_R);
+        cloudAlpha[i] = Math.max(0, n.fbm(nx * 3, ny * 3, nz * 3, 4)) * 1.3;
+    }
+    cloudPos.needsUpdate = true;
+    cloudAlphaAttr.needsUpdate = true;
+    cloudGeo.computeVertexNormals();
+}
+
+regenerateClouds(42);
+const cloudMat = new THREE.ShaderMaterial({
+    uniforms: { sunDir: { value: new THREE.Vector3(1, .5, .7).normalize() } },
+    vertexShader: `
+        attribute float cloudAlpha;
+        varying float vA;
+        varying vec3 vN;
+        void main() {
+            vA = cloudAlpha;
+            vN = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+    fragmentShader: `
+        uniform vec3 sunDir;
+        varying float vA;
+        varying vec3 vN;
+        void main() {
+            float light = 0.35 + 0.65 * max(0.0, dot(vN, sunDir));
+            gl_FragColor = vec4(vec3(light), vA * 0.5);
+        }`,
+    transparent: true, depthWrite: false, side: THREE.FrontSide
+});
+const clouds = new THREE.Mesh(cloudGeo, cloudMat);
+clouds.renderOrder = 1.5;
+scene.add(clouds);
 
 /* ── Atmosphere ───────────────────────────────────────── */
 
@@ -197,10 +270,9 @@ scene.add(atmos);
 
 const starVerts = new Float32Array(5000 * 3);
 for (let i = 0; i < 5000; i++) {
-    const t = Math.random() * Math.PI * 2;
-    const p = Math.acos(2 * Math.random() - 1);
+    const t = Math.random() * Math.PI * 2, p = Math.acos(2 * Math.random() - 1);
     const r = 180 + Math.random() * 120;
-    starVerts[i * 3]     = r * Math.sin(p) * Math.cos(t);
+    starVerts[i * 3] = r * Math.sin(p) * Math.cos(t);
     starVerts[i * 3 + 1] = r * Math.sin(p) * Math.sin(t);
     starVerts[i * 3 + 2] = r * Math.cos(p);
 }
@@ -213,58 +285,170 @@ scene.add(stars);
 /* ── Moon ─────────────────────────────────────────────── */
 
 const moonGeo = new THREE.IcosahedronGeometry(1.2, 3);
-const mp = moonGeo.attributes.position;
-for (let i = 0; i < mp.count; i++) {
-    const x = mp.getX(i), y = mp.getY(i), z = mp.getZ(i);
-    const l = Math.sqrt(x * x + y * y + z * z);
-    const mr = 1.2 + noise.noise(x * 3 + 50, y * 3 + 50, z * 3 + 50) * 0.15;
-    mp.setXYZ(i, x / l * mr, y / l * mr, z / l * mr);
+const moonPos = moonGeo.attributes.position;
+
+function regenerateMoon(seed) {
+    const n = new Noise(seed + 999);
+    for (let i = 0; i < moonPos.count; i++) {
+        const x = moonPos.getX(i), y = moonPos.getY(i), z = moonPos.getZ(i);
+        const l = Math.sqrt(x * x + y * y + z * z);
+        const nx = x / l, ny = y / l, nz = z / l;
+        const mr = 1.2 + n.noise(nx * 3 + 50, ny * 3 + 50, nz * 3 + 50) * 0.15;
+        moonPos.setXYZ(i, nx * mr, ny * mr, nz * mr);
+    }
+    moonPos.needsUpdate = true;
+    moonGeo.computeVertexNormals();
 }
-moonGeo.computeVertexNormals();
+
+regenerateMoon(42);
 const moon = new THREE.Mesh(moonGeo,
     new THREE.MeshLambertMaterial({ color: 0x888888, flatShading: true }));
 scene.add(moon);
 
+/* ── Meteor System ────────────────────────────────────── */
+
+const meteorHeadGeo = new THREE.SphereGeometry(0.2, 6, 6);
+const meteors = [], flashes = [];
+
+function launchMeteor(cx, cy) {
+    if (meteors.length >= 15) return;
+    const ndc = new THREE.Vector2((cx / innerWidth) * 2 - 1, -(cy / innerHeight) * 2 + 1);
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, camera);
+    const dir = rc.ray.direction;
+    const start = camera.position.clone().add(dir.clone().multiplyScalar(2));
+    const hits = rc.intersectObject(planet);
+    const target = hits.length ? hits[0].point : start.clone().add(dir.clone().multiplyScalar(80));
+    const vel = target.clone().sub(start).normalize().multiplyScalar(55);
+
+    const head = new THREE.Mesh(meteorHeadGeo,
+        new THREE.MeshBasicMaterial({ color: 0xff8844 }));
+    head.position.copy(start);
+    scene.add(head);
+
+    const tGeo = new THREE.BufferGeometry();
+    tGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+    const tMat = new THREE.LineBasicMaterial({ color: 0xff6633, transparent: true, opacity: 0.7 });
+    const trail = new THREE.Line(tGeo, tMat);
+    scene.add(trail);
+
+    meteors.push({ pos: start.clone(), vel, head, trail, tGeo, tMat, life: 0, willHit: hits.length > 0 });
+}
+
+function createFlash(pos) {
+    if (flashes.length >= 8) return;
+    const light = new THREE.PointLight(0xff6600, 8, 20);
+    light.position.copy(pos);
+    scene.add(light);
+    flashes.push({ light, life: 0 });
+}
+
+/* ── Shooting Stars ───────────────────────────────────── */
+
+const shootingStars = [];
+
+function spawnShootingStar() {
+    if (shootingStars.length >= 8) return;
+    const t = Math.random() * Math.PI * 2, p = Math.acos(2 * Math.random() - 1);
+    const r = 130 + Math.random() * 60;
+    const start = new THREE.Vector3(r * Math.sin(p) * Math.cos(t), r * Math.sin(p) * Math.sin(t), r * Math.cos(p));
+    const dir = new THREE.Vector3(Math.random() - .5, Math.random() - .5, Math.random() - .5).normalize();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+    const mat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 });
+    const line = new THREE.Line(geo, mat);
+    scene.add(line);
+    shootingStars.push({
+        pos: start, dir, speed: 40 + Math.random() * 60, len: 3 + Math.random() * 6,
+        maxLife: 0.3 + Math.random() * 0.6, life: 0, line, geo, mat
+    });
+}
+
+/* ── New World ────────────────────────────────────────── */
+
+let worldPulse = 0;
+
+function newWorld() {
+    const seed = Math.floor(Math.random() * 100000);
+    regeneratePlanet(seed);
+    regenerateClouds(seed);
+    regenerateMoon(seed);
+    document.getElementById('name').textContent = randomName();
+    worldPulse = 1;
+}
+
+document.getElementById('name').textContent = randomName();
+document.getElementById('btn-new').addEventListener('click', e => { e.stopPropagation(); newWorld(); });
+
 /* ── Camera Controls ──────────────────────────────────── */
 
 let theta = 0, phi = 1.1, radius = 80, targetR = 28;
-let autoRotate = true, dragging = false, px = 0, py = 0, pinchDist = 0;
+let thetaVel = 0.15, phiVel = 0, speedMult = 1;
+let dragging = false, px = 0, py = 0, pinchDist = 0;
+let clickStartX = 0, clickStartY = 0, clickStartTime = 0;
+let lastMoveTime = performance.now();
 const cv = renderer.domElement;
 
 cv.addEventListener('pointerdown', e => {
-    dragging = true; autoRotate = false;
+    dragging = true;
     px = e.clientX; py = e.clientY;
+    clickStartX = e.clientX; clickStartY = e.clientY;
+    clickStartTime = performance.now();
+    lastMoveTime = performance.now();
     document.body.classList.add('dragging');
     cv.setPointerCapture(e.pointerId);
 });
+
 cv.addEventListener('pointermove', e => {
     if (!dragging) return;
-    theta -= (e.clientX - px) * 0.005;
-    phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi + (e.clientY - py) * 0.005));
+    const now = performance.now();
+    const elapsed = Math.max(1, now - lastMoveTime) / 1000;
+    lastMoveTime = now;
+    const dx = -(e.clientX - px) * 0.005;
+    const dy = (e.clientY - py) * 0.005;
+    theta += dx; phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi + dy));
+    thetaVel = thetaVel * 0.5 + (dx / elapsed) * 0.5;
+    phiVel = phiVel * 0.5 + (dy / elapsed) * 0.5;
+    thetaVel = Math.max(-15, Math.min(15, thetaVel));
     px = e.clientX; py = e.clientY;
 });
+
 cv.addEventListener('pointerup', e => {
+    const dx = Math.abs(e.clientX - clickStartX);
+    const dy = Math.abs(e.clientY - clickStartY);
+    const dt = performance.now() - clickStartTime;
+    if (dx < 5 && dy < 5 && dt < 300) launchMeteor(e.clientX, e.clientY);
     dragging = false;
     document.body.classList.remove('dragging');
     cv.releasePointerCapture(e.pointerId);
-    setTimeout(() => { if (!dragging) autoRotate = true; }, 3000);
 });
+
 cv.addEventListener('wheel', e => {
     e.preventDefault();
     targetR = Math.max(15, Math.min(70, targetR + e.deltaY * 0.04));
 }, { passive: false });
+
 cv.addEventListener('touchmove', e => {
     if (e.touches.length === 2) {
         e.preventDefault();
         const d = Math.hypot(
             e.touches[0].clientX - e.touches[1].clientX,
             e.touches[0].clientY - e.touches[1].clientY);
-        if (pinchDist > 0)
-            targetR = Math.max(15, Math.min(70, targetR - (d - pinchDist) * 0.08));
+        if (pinchDist > 0) targetR = Math.max(15, Math.min(70, targetR - (d - pinchDist) * 0.08));
         pinchDist = d;
     }
 }, { passive: false });
 cv.addEventListener('touchend', () => { pinchDist = 0; });
+
+/* ── Keyboard ─────────────────────────────────────────── */
+
+window.addEventListener('keydown', e => {
+    if (e.key === 'n' || e.key === 'N') newWorld();
+    if (e.key === '[') speedMult = Math.max(0.1, speedMult * 0.7);
+    if (e.key === ']') speedMult = Math.min(5, speedMult * 1.4);
+});
+
+/* ── Resize & Timing ──────────────────────────────────── */
 
 window.addEventListener('resize', () => {
     camera.aspect = innerWidth / innerHeight;
@@ -273,9 +457,8 @@ window.addEventListener('resize', () => {
 });
 
 setTimeout(() => {
-    document.querySelectorAll('#overlay h1, #overlay p')
-        .forEach(el => el.classList.add('fade-out'));
-}, 5000);
+    document.querySelectorAll('#overlay h1, #overlay p').forEach(el => el.classList.add('fade-out'));
+}, 4000);
 
 /* ── Animation Loop ───────────────────────────────────── */
 
@@ -285,26 +468,104 @@ let time = 0, prevTime = performance.now();
     requestAnimationFrame(animate);
     const now = performance.now();
     const dt = Math.min((now - prevTime) / 1000, 0.05);
-    prevTime = now;
-    time += dt;
+    prevTime = now; time += dt;
 
+    /* Camera */
     radius += (targetR - radius) * 0.02;
-    if (autoRotate) theta += dt * 0.15;
-
+    if (!dragging) {
+        theta += thetaVel * dt;
+        thetaVel += (BASE_SPEED * speedMult - thetaVel) * dt * 2;
+        phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi + phiVel * dt));
+        phiVel *= Math.exp(-5 * dt);
+    }
     camera.position.set(
         radius * Math.sin(phi) * Math.sin(theta),
         radius * Math.cos(phi),
         radius * Math.sin(phi) * Math.cos(theta));
     camera.lookAt(0, 0, 0);
 
-    planet.rotation.y += dt * 0.05;
-    ocean.rotation.y = planet.rotation.y;
+    /* Day/night — sun orbits */
+    const sunAngle = time * 0.08 * speedMult;
+    sunLight.position.set(50 * Math.cos(sunAngle), 25, 50 * Math.sin(sunAngle));
 
-    const ma = time * 0.2;
+    /* Planet + ocean + clouds rotation */
+    planet.rotation.y += dt * 0.05 * speedMult;
+    ocean.rotation.y = planet.rotation.y;
+    clouds.rotation.y = planet.rotation.y * 0.82;
+    cloudMat.uniforms.sunDir.value.copy(sunLight.position).normalize();
+
+    /* Moon */
+    const ma = time * 0.2 * speedMult;
     moon.position.set(Math.cos(ma) * 22, Math.sin(ma * 0.7) * 4, Math.sin(ma) * 22);
     moon.rotation.y += dt * 0.3;
 
+    /* Stars */
     stars.rotation.y += dt * 0.005;
+
+    /* World pulse (new world bounce) */
+    if (worldPulse > 0) {
+        worldPulse = Math.max(0, worldPulse - dt * 3);
+        const s = 1 - Math.sin(worldPulse * Math.PI) * 0.15;
+        planet.scale.setScalar(s); ocean.scale.setScalar(s);
+        clouds.scale.setScalar(s); atmos.scale.setScalar(s);
+    } else {
+        planet.scale.setScalar(1); ocean.scale.setScalar(1);
+        clouds.scale.setScalar(1); atmos.scale.setScalar(1);
+    }
+
+    /* Meteors */
+    for (let i = meteors.length - 1; i >= 0; i--) {
+        const m = meteors[i];
+        m.life += dt;
+        m.pos.add(m.vel.clone().multiplyScalar(dt));
+        m.head.position.copy(m.pos);
+        const tail = m.pos.clone().sub(m.vel.clone().normalize().multiplyScalar(2.5));
+        const tp = m.tGeo.attributes.position;
+        tp.setXYZ(0, m.pos.x, m.pos.y, m.pos.z);
+        tp.setXYZ(1, tail.x, tail.y, tail.z);
+        tp.needsUpdate = true;
+        if (m.pos.length() < PLANET_R + TERRAIN * 0.5 && m.willHit) {
+            createFlash(m.pos.clone());
+            scene.remove(m.head); scene.remove(m.trail);
+            m.head.material.dispose(); m.tGeo.dispose(); m.tMat.dispose();
+            meteors.splice(i, 1); continue;
+        }
+        if (m.life > 3) {
+            scene.remove(m.head); scene.remove(m.trail);
+            m.head.material.dispose(); m.tGeo.dispose(); m.tMat.dispose();
+            meteors.splice(i, 1);
+        }
+    }
+
+    /* Flashes */
+    for (let i = flashes.length - 1; i >= 0; i--) {
+        const f = flashes[i];
+        f.life += dt;
+        if (f.life > 0.6) {
+            scene.remove(f.light); f.light.dispose();
+            flashes.splice(i, 1); continue;
+        }
+        f.light.intensity = 8 * (1 - f.life / 0.6);
+    }
+
+    /* Shooting stars */
+    if (Math.random() < dt * 0.35) spawnShootingStar();
+    for (let i = shootingStars.length - 1; i >= 0; i--) {
+        const s = shootingStars[i];
+        s.life += dt;
+        if (s.life > s.maxLife) {
+            scene.remove(s.line); s.geo.dispose(); s.mat.dispose();
+            shootingStars.splice(i, 1); continue;
+        }
+        s.pos.add(s.dir.clone().multiplyScalar(s.speed * dt));
+        const stail = s.pos.clone().sub(s.dir.clone().multiplyScalar(s.len));
+        const sp = s.geo.attributes.position;
+        sp.setXYZ(0, s.pos.x, s.pos.y, s.pos.z);
+        sp.setXYZ(1, stail.x, stail.y, stail.z);
+        sp.needsUpdate = true;
+        const t = s.life / s.maxLife;
+        s.mat.opacity = (t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85) * 0.6;
+    }
 
     renderer.render(scene, camera);
 })();
