@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Drift</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='40' fill='%233498db'/></svg>">
+    <style>
+        * { margin: 0; padding: 0; }
+        body { overflow: hidden; background: #000; cursor: grab; }
+        body.dragging { cursor: grabbing; }
+        canvas { display: block; touch-action: none; }
+        #overlay {
+            position: fixed; inset: 0;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            pointer-events: none; z-index: 10;
+        }
+        #overlay h1 {
+            color: #fff;
+            font-family: system-ui, -apple-system, sans-serif;
+            font-size: clamp(36px, 8vw, 72px);
+            font-weight: 200; letter-spacing: 16px;
+            opacity: 0; animation: fadeIn 2s ease forwards;
+        }
+        #overlay p {
+            color: rgba(255,255,255,0.35);
+            font-family: system-ui, sans-serif;
+            font-size: 13px; letter-spacing: 3px;
+            margin-top: 12px; opacity: 0;
+            animation: fadeIn 2s ease 1.5s forwards;
+        }
+        @keyframes fadeIn { to { opacity: 1; } }
+        .fade-out { animation: fadeOut 3s ease forwards !important; }
+        @keyframes fadeOut { to { opacity: 0; } }
+    </style>
+</head>
+<body>
+<div id="overlay">
+    <h1>DRIFT</h1>
+    <p>drag to orbit &middot; scroll to zoom</p>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>
+'use strict';
+
+/* ── Perlin Noise ─────────────────────────────────────── */
+
+class Noise {
+    constructor(seed) {
+        const p = Array.from({ length: 256 }, (_, i) => i);
+        let s = seed || 1;
+        for (let i = 255; i > 0; i--) {
+            s = (s * 16807) % 2147483647;
+            const j = s % (i + 1);
+            [p[i], p[j]] = [p[j], p[i]];
+        }
+        this.p = new Array(512);
+        for (let i = 0; i < 512; i++) this.p[i] = p[i & 255];
+    }
+
+    fade(t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+    lerp(a, b, t) { return a + t * (b - a); }
+    grad(hash, x, y, z) {
+        const h = hash & 15;
+        const u = h < 8 ? x : y;
+        const v = h < 4 ? y : (h === 12 || h === 14) ? x : z;
+        return ((h & 1) ? -u : u) + ((h & 2) ? -v : v);
+    }
+
+    noise(x, y, z) {
+        const p = this.p;
+        const X = Math.floor(x) & 255, Y = Math.floor(y) & 255, Z = Math.floor(z) & 255;
+        x -= Math.floor(x); y -= Math.floor(y); z -= Math.floor(z);
+        const u = this.fade(x), v = this.fade(y), w = this.fade(z);
+        const A = p[X] + Y, AA = p[A] + Z, AB = p[A + 1] + Z;
+        const B = p[X + 1] + Y, BA = p[B] + Z, BB = p[B + 1] + Z;
+        return this.lerp(
+            this.lerp(
+                this.lerp(this.grad(p[AA], x, y, z), this.grad(p[BA], x - 1, y, z), u),
+                this.lerp(this.grad(p[AB], x, y - 1, z), this.grad(p[BB], x - 1, y - 1, z), u), v),
+            this.lerp(
+                this.lerp(this.grad(p[AA + 1], x, y, z - 1), this.grad(p[BA + 1], x - 1, y, z - 1), u),
+                this.lerp(this.grad(p[AB + 1], x, y - 1, z - 1), this.grad(p[BB + 1], x - 1, y - 1, z - 1), u), v),
+            w);
+    }
+
+    fbm(x, y, z, octaves) {
+        let val = 0, amp = 1, freq = 1, max = 0;
+        for (let i = 0; i < octaves; i++) {
+            val += this.noise(x * freq, y * freq, z * freq) * amp;
+            max += amp; amp *= 0.5; freq *= 2;
+        }
+        return val / max;
+    }
+}
+
+const noise = new Noise(42);
+const PLANET_R = 10, OCEAN_R = 10.3, TERRAIN = 2.5;
+
+/* ── Scene ────────────────────────────────────────────── */
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x020208);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 500);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+
+/* ── Lights ───────────────────────────────────────────── */
+
+const sunLight = new THREE.DirectionalLight(0xffeedd, 1.5);
+sunLight.position.set(50, 30, 40);
+scene.add(sunLight);
+scene.add(new THREE.HemisphereLight(0x4488cc, 0x002244, 0.3));
+
+/* ── Planet ───────────────────────────────────────────── */
+
+const planetGeo = new THREE.IcosahedronGeometry(PLANET_R, 6);
+const pos = planetGeo.attributes.position;
+const col = new Float32Array(pos.count * 3);
+
+for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const len = Math.sqrt(x * x + y * y + z * z);
+    const nx = x / len, ny = y / len, nz = z / len;
+
+    const h = noise.fbm(nx * 2, ny * 2, nz * 2, 6)
+            + noise.noise(nx * 5, ny * 5, nz * 5) * 0.12;
+    const r = PLANET_R + h * TERRAIN;
+    pos.setXYZ(i, nx * r, ny * r, nz * r);
+
+    const above = r - OCEAN_R;
+    let cr, cg, cb;
+    if      (above < -0.8) { cr = 0.06; cg = 0.14; cb = 0.35; }
+    else if (above < -0.2) { cr = 0.12; cg = 0.30; cb = 0.55; }
+    else if (above <  0.15){ cr = 0.82; cg = 0.72; cb = 0.50; }
+    else if (above <  1.0) { cr = 0.25; cg = 0.58; cb = 0.28; }
+    else if (above <  1.8) { cr = 0.13; cg = 0.36; cb = 0.16; }
+    else if (above <  2.8) { cr = 0.45; cg = 0.40; cb = 0.36; }
+    else                   { cr = 0.88; cg = 0.87; cb = 0.85; }
+
+    const rnd = (Math.random() - 0.5) * 0.04;
+    col[i * 3] = cr + rnd;
+    col[i * 3 + 1] = cg + rnd;
+    col[i * 3 + 2] = cb + rnd;
+}
+
+planetGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+planetGeo.computeVertexNormals();
+
+const planet = new THREE.Mesh(planetGeo,
+    new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+scene.add(planet);
+
+/* ── Ocean ────────────────────────────────────────────── */
+
+const ocean = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(OCEAN_R, 5),
+    new THREE.MeshPhongMaterial({
+        color: 0x1565c0, transparent: true, opacity: 0.85,
+        shininess: 80, flatShading: true,
+        specular: 0x4488ff, depthWrite: false
+    })
+);
+ocean.renderOrder = 1;
+scene.add(ocean);
+
+/* ── Atmosphere ───────────────────────────────────────── */
+
+const atmos = new THREE.Mesh(
+    new THREE.SphereGeometry(PLANET_R + TERRAIN + 1, 64, 48),
+    new THREE.ShaderMaterial({
+        vertexShader: `
+            varying vec3 vN, vP;
+            void main() {
+                vN = normalize(mat3(modelMatrix) * normal);
+                vP = (modelMatrix * vec4(position, 1.0)).xyz;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }`,
+        fragmentShader: `
+            varying vec3 vN, vP;
+            void main() {
+                vec3 vd = normalize(cameraPosition - vP);
+                float rim = 1.0 - max(0.0, dot(vd, vN));
+                gl_FragColor = vec4(0.35, 0.65, 1.0, pow(rim, 3.5) * 0.8);
+            }`,
+        transparent: true, depthWrite: false, side: THREE.FrontSide
+    })
+);
+atmos.renderOrder = 2;
+scene.add(atmos);
+
+/* ── Stars ────────────────────────────────────────────── */
+
+const starVerts = new Float32Array(5000 * 3);
+for (let i = 0; i < 5000; i++) {
+    const t = Math.random() * Math.PI * 2;
+    const p = Math.acos(2 * Math.random() - 1);
+    const r = 180 + Math.random() * 120;
+    starVerts[i * 3]     = r * Math.sin(p) * Math.cos(t);
+    starVerts[i * 3 + 1] = r * Math.sin(p) * Math.sin(t);
+    starVerts[i * 3 + 2] = r * Math.cos(p);
+}
+const starsGeo = new THREE.BufferGeometry();
+starsGeo.setAttribute('position', new THREE.BufferAttribute(starVerts, 3));
+const stars = new THREE.Points(starsGeo,
+    new THREE.PointsMaterial({ color: 0xffffff, size: 0.4, sizeAttenuation: true }));
+scene.add(stars);
+
+/* ── Moon ─────────────────────────────────────────────── */
+
+const moonGeo = new THREE.IcosahedronGeometry(1.2, 3);
+const mp = moonGeo.attributes.position;
+for (let i = 0; i < mp.count; i++) {
+    const x = mp.getX(i), y = mp.getY(i), z = mp.getZ(i);
+    const l = Math.sqrt(x * x + y * y + z * z);
+    const mr = 1.2 + noise.noise(x * 3 + 50, y * 3 + 50, z * 3 + 50) * 0.15;
+    mp.setXYZ(i, x / l * mr, y / l * mr, z / l * mr);
+}
+moonGeo.computeVertexNormals();
+const moon = new THREE.Mesh(moonGeo,
+    new THREE.MeshLambertMaterial({ color: 0x888888, flatShading: true }));
+scene.add(moon);
+
+/* ── Camera Controls ──────────────────────────────────── */
+
+let theta = 0, phi = 1.1, radius = 80, targetR = 28;
+let autoRotate = true, dragging = false, px = 0, py = 0, pinchDist = 0;
+const cv = renderer.domElement;
+
+cv.addEventListener('pointerdown', e => {
+    dragging = true; autoRotate = false;
+    px = e.clientX; py = e.clientY;
+    document.body.classList.add('dragging');
+    cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    theta -= (e.clientX - px) * 0.005;
+    phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi + (e.clientY - py) * 0.005));
+    px = e.clientX; py = e.clientY;
+});
+cv.addEventListener('pointerup', e => {
+    dragging = false;
+    document.body.classList.remove('dragging');
+    cv.releasePointerCapture(e.pointerId);
+    setTimeout(() => { if (!dragging) autoRotate = true; }, 3000);
+});
+cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    targetR = Math.max(15, Math.min(70, targetR + e.deltaY * 0.04));
+}, { passive: false });
+cv.addEventListener('touchmove', e => {
+    if (e.touches.length === 2) {
+        e.preventDefault();
+        const d = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY);
+        if (pinchDist > 0)
+            targetR = Math.max(15, Math.min(70, targetR - (d - pinchDist) * 0.08));
+        pinchDist = d;
+    }
+}, { passive: false });
+cv.addEventListener('touchend', () => { pinchDist = 0; });
+
+window.addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+});
+
+setTimeout(() => {
+    document.querySelectorAll('#overlay h1, #overlay p')
+        .forEach(el => el.classList.add('fade-out'));
+}, 5000);
+
+/* ── Animation Loop ───────────────────────────────────── */
+
+let time = 0, prevTime = performance.now();
+
+(function animate() {
+    requestAnimationFrame(animate);
+    const now = performance.now();
+    const dt = Math.min((now - prevTime) / 1000, 0.05);
+    prevTime = now;
+    time += dt;
+
+    radius += (targetR - radius) * 0.02;
+    if (autoRotate) theta += dt * 0.15;
+
+    camera.position.set(
+        radius * Math.sin(phi) * Math.sin(theta),
+        radius * Math.cos(phi),
+        radius * Math.sin(phi) * Math.cos(theta));
+    camera.lookAt(0, 0, 0);
+
+    planet.rotation.y += dt * 0.05;
+    ocean.rotation.y = planet.rotation.y;
+
+    const ma = time * 0.2;
+    moon.position.set(Math.cos(ma) * 22, Math.sin(ma * 0.7) * 4, Math.sin(ma) * 22);
+    moon.rotation.y += dt * 0.3;
+
+    stars.rotation.y += dt * 0.005;
+
+    renderer.render(scene, camera);
+})();
+</script>
+</body>
+</html>
